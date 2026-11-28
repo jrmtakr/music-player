@@ -244,8 +244,9 @@ final class SongIdentificationService {
            let aligned = SongAudioListener.align(lyrics: lyrics, heard: heard),
            let item = MediaManager.shared.items.first(where: { $0.relativePath == request.relativePath }) {
             SyncedLyricsService.shared.storeAlignedLyrics(aligned, for: item)
-            let firstShift = zip(lyrics.lines, aligned.lines).first.map { $1.startTime - $0.startTime } ?? 0
-            let lastShift = zip(lyrics.lines, aligned.lines).reversed().first.map { $1.startTime - $0.startTime } ?? 0
+            let pairCount = min(lyrics.lines.count, aligned.lines.count)
+            let firstShift: Double = pairCount > 0 ? aligned.lines[0].startTime - lyrics.lines[0].startTime : 0
+            let lastShift: Double = pairCount > 0 ? aligned.lines[pairCount - 1].startTime - lyrics.lines[pairCount - 1].startTime : 0
             DebugLog.log(.lyrics, "Aligned lyrics for \"\(finalSong.title)\": \(aligned.attributionText ?? "") • first line shift \(String(format: "%+.1f", firstShift))s, last line shift \(String(format: "%+.1f", lastShift))s")
         } else if lyricsToAlign != nil {
             DebugLog.log(.lyrics, "Could not align lyrics for \"\(finalSong.title)\" (too few clearly heard lines) — play-time auto-sync will be used")

@@ -80,7 +80,7 @@ final class MediaManager {
             if remainingBefore == 0 || shuffleBag.remaining.count >= remainingBefore {
                 DebugLog.log(.shuffle, "New shuffle cycle (\(queue.count) songs)")
             }
-            DebugLog.log(.shuffle, "Next: \"\(picked?.title ?? path)\" • after \"\(currentItem?.title ?? "-")\" • \(shuffleBag.remaining.count) left this cycle • last played: \(shuffleBag.history.suffix(4).map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+            DebugLog.log(.shuffle, "Next: \"\(picked?.displayTitle ?? path)\" • after \"\(currentItem?.displayTitle ?? "-")\" • \(shuffleBag.remaining.count) left this cycle • last played: \(shuffleBag.history.suffix(4).map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
         }
         return picked
     }
@@ -1314,7 +1314,7 @@ final class MediaManager {
                 current: currentItem?.relativePath,
                 contextKey: shuffleContextKey
             ), let previousItem = queue.first(where: { $0.relativePath == previousPath }) {
-                DebugLog.log(.shuffle, "Previous: back to \"\(previousItem.title)\"")
+                DebugLog.log(.shuffle, "Previous: back to \"\(previousItem.displayTitle)\"")
                 play(previousItem, inPlaylist: activePlaylistID)
             } else {
                 seek(to: 0)

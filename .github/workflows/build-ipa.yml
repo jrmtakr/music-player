@@ -45,3 +45,51 @@ jobs:
         with:
           name: MuseJRM-ipa
           path: build/MuseJRM.ipa
+
+  unit-tests:
+    # Runs separately so a failing test never blocks the IPA build.
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [(runtime, d) for runtime, ds in devices.items() if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")]
+          phones.sort(key=lambda t: [int(x) for x in t[0].split(".iOS-")[1].split("-")])
+          print(phones[-1][1]["udid"])
+          ')
+          echo "Using simulator $UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests (shuffle, song matching, lyrics alignment, import errors, debug log)
+        run: |
+          mkdir -p build
+          set -o pipefail
+          xcodebuild test \
+            -project MusicPlayer.xcodeproj \
+            -scheme MusicPlayer \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/test-log.txt | grep -E "Test Case .*(passed|failed)|error:|XCTAssert|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" build/test-log.txt
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuseJRM-test-results
+          path: |
+            build/test-log.txt
+            build/TestResults.xcresult

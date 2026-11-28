@@ -387,6 +387,8 @@ struct SettingsView: View {
                     }
                 }
 
+                DebugLogSettingsSection()
+
                 Section("Storage & About") {
                     LabeledContent("Stored Media", value: "\(mediaManager.items.count) items")
                     LabeledContent("Documents & Files", value: "\(mediaManager.otherFiles.count) files")

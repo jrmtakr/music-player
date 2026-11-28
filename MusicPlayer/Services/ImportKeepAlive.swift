@@ -40,8 +40,10 @@ final class ImportKeepAlive {
             silent.prepareToPlay()
             silent.play()
             player = silent
+            DebugLog.log(.background, "Keep-alive started (import continues while locked)")
         } catch {
             player = nil
+            DebugLog.log(.background, "Keep-alive FAILED to start: \(error.localizedDescription)")
         }
 
         // If a phone call etc. interrupts us, pick back up afterwards.
@@ -52,6 +54,7 @@ final class ImportKeepAlive {
         ) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            DebugLog.log(.background, "Audio interruption ended — resuming keep-alive")
             Task { @MainActor in
                 self?.player?.play()
             }
@@ -60,6 +63,7 @@ final class ImportKeepAlive {
 
     func stop() {
         guard let player else { return }
+        DebugLog.log(.background, "Keep-alive stopped")
         player.stop()
         self.player = nil
         if let interruptionObserver {

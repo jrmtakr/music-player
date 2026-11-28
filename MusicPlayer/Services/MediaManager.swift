@@ -67,6 +67,7 @@ final class MediaManager {
 
     /// Next song from the no-repeat shuffle bag. `consume: false` only peeks.
     private func nextShuffledItem(from queue: [MediaItem], consume: Bool) -> MediaItem? {
+        let remainingBefore = shuffleBag.remaining.count
         let path = shuffleBag.next(
             queue: queue.map(\.relativePath),
             current: currentItem?.relativePath,
@@ -74,7 +75,14 @@ final class MediaManager {
             consume: consume
         )
         guard let path else { return nil }
-        return queue.first(where: { $0.relativePath == path })
+        let picked = queue.first(where: { $0.relativePath == path })
+        if consume {
+            if remainingBefore == 0 || shuffleBag.remaining.count >= remainingBefore {
+                DebugLog.log(.shuffle, "New shuffle cycle (\(queue.count) songs)")
+            }
+            DebugLog.log(.shuffle, "Next: \"\(picked?.title ?? path)\" • after \"\(currentItem?.title ?? "-")\" • \(shuffleBag.remaining.count) left this cycle • last played: \(shuffleBag.history.suffix(4).map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+        }
+        return picked
     }
 
     var convertingItemID: UUID?
@@ -1306,6 +1314,7 @@ final class MediaManager {
                 current: currentItem?.relativePath,
                 contextKey: shuffleContextKey
             ), let previousItem = queue.first(where: { $0.relativePath == previousPath }) {
+                DebugLog.log(.shuffle, "Previous: back to \"\(previousItem.title)\"")
                 play(previousItem, inPlaylist: activePlaylistID)
             } else {
                 seek(to: 0)

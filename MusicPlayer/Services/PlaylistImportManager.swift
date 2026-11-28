@@ -377,6 +377,7 @@ final class PlaylistImportManager {
     }
 
     private func handleDidEnterBackground() {
+        DebugLog.log(.background, "App → background • active imports: \(activeJobs.filter { !$0.isPaused && !$0.isCancelled }.count) • music playing: \(MediaManager.shared.isPlaying)")
         persistJobsNow()
         if let active = primaryActiveJob {
             MediaManager.shared.flushBatchPlaylistImport(
@@ -410,6 +411,7 @@ final class PlaylistImportManager {
     /// can keep running after that. Save the queue right now, synchronously, and leave a notification
     /// so it's one tap to continue. The import resumes automatically on the next launch.
     private func handleWillTerminate() {
+        DebugLog.log(.background, "App is being TERMINATED (swiped away / killed) • unfinished imports: \(activeJobs.count)")
         ImportKeepAlive.shared.stop()
         let snapshot = Array(jobs.prefix(20))
         if let data = try? JSONEncoder().encode(snapshot) {
@@ -433,6 +435,7 @@ final class PlaylistImportManager {
     }
 
     private func handleWillEnterForeground() {
+        DebugLog.log(.background, "App → foreground • in-flight resolves: \(activeResolvingTrackIDs.count), downloads: \(activeDownloadTasksByTrackID.count)")
         // Time spent suspended isn't a stall: restart the watchdog clocks.
         let now = Date()
         for key in lastDownloadProgressAtByTrackID.keys { lastDownloadProgressAtByTrackID[key] = now }
@@ -485,6 +488,7 @@ final class PlaylistImportManager {
         job.discoveryCompleted = skipDiscoveryIfComplete ? true : false
         job.allowsRediscovery = allowsRediscovery
         jobs.insert(job, at: 0)
+        DebugLog.log(.importer, "New import \"\(playlistName)\" from \(URL(string: sourceURLString)?.host ?? sourceURLString) • format \(preferredFormat.rawValue) • \(alreadyDiscoveredTracks.count) tracks so far • discovery \(skipDiscoveryIfComplete ? "done" : "running") • browserOnly=\(alwaysUseBrowserResolver)")
 
         if !alreadyDiscoveredTracks.isEmpty {
             appendTracks(alreadyDiscoveredTracks, toJobID: jobID)
@@ -505,6 +509,7 @@ final class PlaylistImportManager {
     }
 
     private func startDiscovery(jobID: UUID, urlString: String, initialJSON: [String: Any]? = nil, listID: String? = nil) {
+        DebugLog.log(.importer, "Discovery started for job \(jobID.uuidString.prefix(8)) (\(URL(string: urlString)?.host ?? "?"))")
         discoveryTasksByJobID[jobID]?.cancel()
         if let idx = jobs.firstIndex(where: { $0.id == jobID }) {
             jobs[idx].isDiscoveringPages = true
@@ -542,6 +547,7 @@ final class PlaylistImportManager {
 
     func markDiscoveryFailed(jobID: UUID, message: String) {
         guard let idx = jobs.firstIndex(where: { $0.id == jobID }) else { return }
+        DebugLog.log(.importer, "Discovery FAILED for \"\(jobs[idx].playlistName)\" after \(jobs[idx].totalCount) tracks: \(message)")
         jobs[idx].isDiscoveringPages = false
         jobs[idx].discoveryError = message
         jobs[idx].updatedAt = .now
@@ -568,6 +574,7 @@ final class PlaylistImportManager {
 
     func pauseJob(id: UUID) {
         guard let idx = jobs.firstIndex(where: { $0.id == id }) else { return }
+        DebugLog.log(.importer, "PAUSE \"\(jobs[idx].playlistName)\" • \(jobs[idx].processedCount)/\(jobs[idx].totalCount) done")
         jobs[idx].isPaused = true
         jobs[idx].updatedAt = .now
         for track in jobs[idx].tracks {
@@ -592,6 +599,7 @@ final class PlaylistImportManager {
 
     func resumeJob(id: UUID) {
         guard let idx = jobs.firstIndex(where: { $0.id == id }), !jobs[idx].isCancelled else { return }
+        DebugLog.log(.importer, "RESUME \"\(jobs[idx].playlistName)\" • \(jobs[idx].remainingCount) remaining")
         jobs[idx].isPaused = false
         jobs[idx].updatedAt = .now
         resetStuckInFlightTracks(jobIndex: idx)
@@ -626,6 +634,7 @@ final class PlaylistImportManager {
         resetStuckInFlightTracks(jobIndex: idx)
 
         let wasCancelled = jobs[idx].isCancelled
+        DebugLog.log(.importer, "RETRY \"\(jobs[idx].playlistName)\" • reset \(resetFailed) failed + \(resetCancelled) stopped • wasStopped=\(wasCancelled) • discoveryCompleted=\(String(describing: jobs[idx].discoveryCompleted))")
         jobs[idx].failedCount = max(0, jobs[idx].failedCount - resetFailed)
         jobs[idx].isPaused = false
         jobs[idx].isCancelled = false
@@ -649,6 +658,7 @@ final class PlaylistImportManager {
               let tIdx = jobs[jIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
         let status = jobs[jIdx].tracks[tIdx].status
         guard status == .failed || status == .cancelled else { return }
+        DebugLog.log(.importer, "RETRY one track \"\(jobs[jIdx].tracks[tIdx].title)\" (was \(status.rawValue))")
         abortInFlightWork(forTrackID: trackID)
         if status == .failed {
             jobs[jIdx].failedCount = max(0, jobs[jIdx].failedCount - 1)
@@ -690,6 +700,7 @@ final class PlaylistImportManager {
         discoveryTasksByJobID.removeValue(forKey: id)?.cancel()
         discoveryTokenByJobID.removeValue(forKey: id)
         guard let idx = jobs.firstIndex(where: { $0.id == id }) else { return }
+        DebugLog.log(.importer, "STOP \"\(jobs[idx].playlistName)\" • \(jobs[idx].processedCount)/\(jobs[idx].totalCount) done")
         jobs[idx].isCancelled = true
         jobs[idx].isDiscoveringPages = false
         jobs[idx].isPaused = false
@@ -775,6 +786,7 @@ final class PlaylistImportManager {
                 if !jobs[idx].isCancelled {
                     jobs[idx].discoveryCompleted = true
                 }
+                DebugLog.log(.importer, "Discovery finished for \"\(jobs[idx].playlistName)\": \(jobs[idx].totalCount) tracks")
                 jobs[idx].updatedAt = .now
                 scheduleDebouncedSave()
                 ensurePumping()
@@ -931,6 +943,7 @@ final class PlaylistImportManager {
                 resolveStartedAtByTrackID.removeValue(forKey: trackID)
                 continue
             }
+            DebugLog.log(.importer, "WATCHDOG: resolve hung > \(Int(Self.resolveHardTimeout))s for \"\(pair.track.title)\"")
             // Invalidate the hung attempt; whatever it returns later is ignored.
             resolveAttemptByTrackID.removeValue(forKey: trackID)
             resolveStartedAtByTrackID.removeValue(forKey: trackID)
@@ -953,6 +966,7 @@ final class PlaylistImportManager {
                 guard now.timeIntervalSince(last) > Self.downloadStallTimeout else { continue }
                 guard let jobID = jobs.first(where: { job in job.tracks.contains(where: { $0.id == trackID }) })?.id else { continue }
                 let stage = downloadStageByTrackID[trackID]
+                DebugLog.log(.importer, "WATCHDOG: download stalled > \(Int(Self.downloadStallTimeout))s (track \(trackID.uuidString.prefix(8)), \(task.countOfBytesReceived) bytes)")
                 abortInFlightWork(forTrackID: trackID)
                 task.cancel()
                 let bytes = task.countOfBytesReceived
@@ -1002,6 +1016,8 @@ final class PlaylistImportManager {
               let tIdx = jobs[jIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
         jobs[jIdx].tracks[tIdx].lastAttemptAt = .now
         jobs[jIdx].tracks[tIdx].totalAttempts = (jobs[jIdx].tracks[tIdx].totalAttempts ?? 0) + 1
+        let t = jobs[jIdx].tracks[tIdx]
+        DebugLog.log(.importer, "Start attempt \(t.totalAttempts ?? 1) • #\(t.index + 1) \"\(t.title)\" — \(t.artist)\(t.youtubeVideoID.map { " [yt:\($0)]" } ?? "")")
     }
 
     private func waitForQueueEvent() async {
@@ -1115,6 +1131,7 @@ final class PlaylistImportManager {
             }
             if let foundID = videoID, !foundID.isEmpty {
                 updateTrackVideoID(jobID: jobID, trackID: trackID, videoID: foundID)
+                DebugLog.log(.importer, "Matched \"\(track.title)\" → yt:\(foundID)\(usedBrowser ? " (via built-in browser)" : " (via API search)")")
             }
         }
 
@@ -1352,6 +1369,7 @@ final class PlaylistImportManager {
         downloadStageByTrackID[track.id] = stage
         resolveStartedAtByTrackID.removeValue(forKey: track.id)
 
+        DebugLog.log(.importer, "Download \(stage.rawValue) for \"\(resolvedTitle)\" [yt:\(videoID)] host=\(targetDownloadURL.host ?? "?")\(usedBrowser ? " browser-resolved" : "")")
         let task = backgroundSession.downloadTask(with: request)
         task.taskDescription = metaString
         activeDownloadTasksByTrackID[track.id] = task
@@ -1564,6 +1582,7 @@ final class PlaylistImportManager {
         taskIdentifier: Int
     ) {
         let nsErr = error as NSError
+        DebugLog.log(.importer, "URLSession error for \"\(metadata.title)\" stage=\(metadata.stage.rawValue): \(nsErr.domain) \(nsErr.code) \(nsErr.localizedDescription)")
         if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
             // We cancelled it ourselves (pause/stop/watchdog). Don't touch newer attempts' state.
             if activeDownloadTasksByTrackID[metadata.trackID]?.taskIdentifier == taskIdentifier {
@@ -1634,6 +1653,7 @@ final class PlaylistImportManager {
 
     private func reconcileExistingBackgroundTasks() async {
         let tasks = await backgroundSession.allTasks
+        DebugLog.log(.app, "Launch reconcile • saved jobs: \(jobs.count) • background downloads still alive: \(tasks.count)")
         var activeIDs = Set<UUID>()
         for case let dlTask as URLSessionDownloadTask in tasks {
             guard let desc = dlTask.taskDescription,
@@ -1795,6 +1815,7 @@ final class PlaylistImportManager {
         jobs[jIdx].tracks[tIdx].failureStage = nil
         jobs[jIdx].tracks[tIdx].resolvedViaBrowser = viaBrowser
         jobs[jIdx].completedCount += 1
+        DebugLog.log(.importer, "SAVED \"\(jobs[jIdx].tracks[tIdx].title)\" • job \(jobs[jIdx].processedCount)/\(jobs[jIdx].totalCount)")
         jobs[jIdx].updatedAt = .now
         scheduleDebouncedSave()
     }
@@ -1805,6 +1826,7 @@ final class PlaylistImportManager {
         let prev = jobs[jIdx].tracks[tIdx].status
         guard prev != .skippedAlreadyCached else { return }
         if prev == .failed { jobs[jIdx].failedCount = max(0, jobs[jIdx].failedCount - 1) }
+        DebugLog.log(.importer, "Already in library: \"\(jobs[jIdx].tracks[tIdx].title)\"")
         jobs[jIdx].tracks[tIdx].status = .skippedAlreadyCached
         jobs[jIdx].tracks[tIdx].failureReason = nil
         jobs[jIdx].tracks[tIdx].errorMessage = nil
@@ -1825,7 +1847,9 @@ final class PlaylistImportManager {
               let tIdx = jobs[jIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
         // Never resurrect a track the user stopped.
         guard jobs[jIdx].tracks[tIdx].status != .cancelled else { return }
+        let failReason = reason ?? PlaylistImportFailureReason.classify(error)
         if retryable && jobs[jIdx].tracks[tIdx].retryCount < 1 && !jobs[jIdx].isPaused && !jobs[jIdx].isCancelled {
+            DebugLog.log(.importer, "Problem (auto-retrying) \"\(jobs[jIdx].tracks[tIdx].title)\": \(failReason.rawValue) @ \(stage ?? "-") — \(error)")
             jobs[jIdx].tracks[tIdx].retryCount += 1
             jobs[jIdx].tracks[tIdx].status = .pending
             // Keep the first error around so the report can show it if the retry fails differently.
@@ -1839,6 +1863,7 @@ final class PlaylistImportManager {
         if prev != .failed {
             jobs[jIdx].failedCount += 1
         }
+        DebugLog.log(.importer, "FAILED \"\(jobs[jIdx].tracks[tIdx].title)\": \(failReason.rawValue) @ \(stage ?? "-") — \(error)")
         jobs[jIdx].tracks[tIdx].status = .failed
         jobs[jIdx].tracks[tIdx].errorMessage = error
         jobs[jIdx].tracks[tIdx].failureReason = reason ?? PlaylistImportFailureReason.classify(error)

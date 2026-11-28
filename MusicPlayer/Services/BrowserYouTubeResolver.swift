@@ -164,7 +164,10 @@ final class BrowserYouTubeResolver: NSObject, WKNavigationDelegate, WKScriptMess
         wv.stopLoading()
         wv.loadHTMLString("", baseURL: nil)
 
-        guard let result, !result.streams.isEmpty else { return nil }
+        guard let result, !result.streams.isEmpty else {
+            DebugLog.log(.browser, "Browser resolve found no playable stream for \(cleanID)")
+            return nil
+        }
         let updatedCookies = await Self.youtubeCookieHeader(forceRefresh: true) ?? cookiesHeader
         let patchedStreams = result.streams.map { stream -> DetectedBrowserMedia in
             var mergedHeaders = stream.customHeaders ?? [:]
@@ -334,13 +337,17 @@ final class BrowserYouTubeResolver: NSObject, WKNavigationDelegate, WKScriptMess
             }
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                if gate.claim() { continuation.resume(returning: nil) }
+                if gate.claim() {
+                    DebugLog.log(.browser, "Browser script timed out after \(Int(timeoutSeconds))s")
+                    continuation.resume(returning: nil)
+                }
             }
         }
     }
 
     /// WebKit's content process can be killed by iOS. Drop the dead web view and unblock any waiter.
     nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        DebugLog.log(.browser, "Browser web process was killed by iOS — recovering")
         Task { @MainActor in
             self.resumePageFinishIfPending()
             self.resumeActiveResolve(with: nil)

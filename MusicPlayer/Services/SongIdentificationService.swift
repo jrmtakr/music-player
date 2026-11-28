@@ -170,7 +170,10 @@ final class SongIdentificationService {
         // line the lyrics up with this exact file (music videos drift from album-timed lyrics).
         await Self.ensureSpeechPermissionIfPossible()
         lastStatus = "Listening to \"\(song?.title ?? request.hintTitle)\"..."
+        let listenStart = Date()
         let heard = await SongAudioListener.listen(to: request.fileURL)
+        DebugLog.log(.listen, heard.map { "Heard \($0.count) words in \(Int(Date().timeIntervalSince(listenStart)))s for \"\(request.hintTitle)\" • sample: \($0.prefix(14).map(\.token).joined(separator: " "))" }
+            ?? "Listening skipped for \"\(request.hintTitle)\" (speech permission: \(SFSpeechRecognizer.authorizationStatus().rawValue))")
         var lyricsToAlign: ResolvedTrackLyrics?
 
         if var candidate = song, let heard {
@@ -182,7 +185,9 @@ final class SongIdentificationService {
                                 Self.stripVersionNoise(candidate.title, keepVersionTags: false)) >= 0.8 {
                 // (Only judge against lyrics that really belong to this title — a fuzzy lyrics-search hit
                 // for some other song must never be used to reject a correct name.)
-                switch SongAudioListener.verdict(heard: heard, lyrics: lyrics) {
+                let verdict = SongAudioListener.verdict(heard: heard, lyrics: lyrics)
+                DebugLog.log(.listen, "Verdict for \"\(candidate.title)\" by \(candidate.artist): \(verdict) (lyrics: \(lyrics.lines.count) lines, synced=\(lyrics.isTimeSynced))")
+                switch verdict {
                 case .confirmed:
                     candidate.source += " + heard lyrics match"
                     lyricsToAlign = lyrics
@@ -200,9 +205,11 @@ final class SongIdentificationService {
         if song == nil, let heard, let byLyrics = await identifyFromHeardLyrics(heard, localDuration: request.durationSeconds) {
             song = byLyrics.song
             lyricsToAlign = byLyrics.lyrics
+            DebugLog.log(.songID, "Identified from heard lyrics: \"\(byLyrics.song.title)\" by \(byLyrics.song.artist)")
         }
 
         guard let finalSong = song else {
+            DebugLog.log(.songID, "NO RENAME for \"\(request.hintTitle)\" — \(request.hintArtist): sources didn't agree")
             lastStatus = "Not sure what \"\(request.hintTitle)\" is — kept the original title"
             return
         }
@@ -222,6 +229,9 @@ final class SongIdentificationService {
             coverImage: cover,
             source: finalSong.source
         )
+        DebugLog.log(.songID, applied
+            ? "RENAMED \"\(request.hintTitle)\" → \"\(finalSong.title)\" by \(finalSong.artist) • album: \(finalSong.album ?? "-") • cover: \(cover != nil) • via \(finalSong.source)"
+            : "Skipped rename of \"\(request.hintTitle)\" (user had edited it)")
         guard applied else { return }
         identifiedThisSession += 1
         lastStatus = "Identified \"\(finalSong.title)\" by \(finalSong.artist) (\(finalSong.source))"
@@ -234,6 +244,11 @@ final class SongIdentificationService {
            let aligned = SongAudioListener.align(lyrics: lyrics, heard: heard),
            let item = MediaManager.shared.items.first(where: { $0.relativePath == request.relativePath }) {
             SyncedLyricsService.shared.storeAlignedLyrics(aligned, for: item)
+            let firstShift = zip(lyrics.lines, aligned.lines).first.map { $1.startTime - $0.startTime } ?? 0
+            let lastShift = zip(lyrics.lines, aligned.lines).reversed().first.map { $1.startTime - $0.startTime } ?? 0
+            DebugLog.log(.lyrics, "Aligned lyrics for \"\(finalSong.title)\": \(aligned.attributionText ?? "") • first line shift \(String(format: "%+.1f", firstShift))s, last line shift \(String(format: "%+.1f", lastShift))s")
+        } else if lyricsToAlign != nil {
+            DebugLog.log(.lyrics, "Could not align lyrics for \"\(finalSong.title)\" (too few clearly heard lines) — play-time auto-sync will be used")
         }
     }
 
@@ -347,9 +362,11 @@ final class SongIdentificationService {
             claims.append(Candidate(title: cleanedTitle, artist: cleanedArtist, sourceName: "Video title"))
         }
 
+        DebugLog.log(.songID, "Claims for \"\(hintTitle)\": " + claims.map { "[\($0.sourceName)] \($0.title) — \($0.artist)" }.joined(separator: " | "))
         // --- Confirm each claim against catalogs, strongest claim first -----------------------
         for claim in claims {
             if let confirmed = await confirm(claim, localDuration: durationSeconds) {
+                DebugLog.log(.songID, "Confirmed: \(confirmed.title) — \(confirmed.artist) via \(confirmed.source)")
                 return confirmed
             }
         }
@@ -679,6 +696,33 @@ final class SongIdentificationService {
             durationScore = 1 - diff / (tolerance + 1)
         }
         return titleSim * 0.5 + artistSim * 0.3 + durationScore * 0.2
+    }
+
+    // MARK: - Hooks for automated tests (Candidate stays private)
+
+    /// Same rules the identifier uses to decide whether a catalog result is the claimed song.
+    nonisolated static func testMatchScore(
+        claimTitle: String,
+        claimArtist: String,
+        claimSource: String,
+        title: String,
+        artist: String,
+        duration: Double?,
+        localDuration: Double?
+    ) -> Double? {
+        matchScore(
+            claim: Candidate(title: claimTitle, artist: claimArtist, sourceName: claimSource),
+            title: title,
+            artist: artist,
+            duration: duration,
+            localDuration: localDuration
+        )
+    }
+
+    /// Reads YouTube's "Music" box out of a `/next` response.
+    nonisolated static func testParseYouTubeMusicSection(_ json: Any) -> IdentifiedSong? {
+        guard let c = parseYouTubeMusicSection(json) else { return nil }
+        return IdentifiedSong(title: c.title, artist: c.artist, album: c.album, artworkURL: c.artworkURL, source: c.sourceName)
     }
 
     nonisolated static func normalize(_ s: String) -> [String] {

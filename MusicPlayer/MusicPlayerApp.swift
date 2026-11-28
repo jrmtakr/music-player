@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        DebugLog.log(.app, "App launched (v\(version), iOS \(UIDevice.current.systemVersion), background launch: \(application.applicationState == .background))")
         SystemActionRouter.registerHomeQuickActions()
         PlaylistImportManager.shared.registerBackgroundTasks()
         return true

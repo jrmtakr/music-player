@@ -44,3 +44,20 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"
+    scheme:
+      testTargets:
+        - MusicPlayerTests
+  MusicPlayerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MusicPlayerTests
+    dependencies:
+      - target: MusicPlayer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.musicplayer.tests
+        SWIFT_VERSION: "5.9"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MuseJRM.app/MuseJRM"
+        BUNDLE_LOADER: "$(TEST_HOST)"

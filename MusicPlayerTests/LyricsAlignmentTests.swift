@@ -83,6 +83,29 @@ final class LyricsAlignmentTests: XCTestCase {
         XCTAssertNil(SongAudioListener.align(lyrics: makeLyrics(), heard: []))
     }
 
+    // MARK: - When listening is skipped (speed)
+
+    func testAlbumLengthFileWithConfirmedNameSkipsListening() {
+        XCTAssertFalse(SongAudioListener.needsListening(identifiedDuration: 229, fileDuration: 230.5, nameConfirmed: true))
+    }
+
+    func testMusicVideoStillGetsListenedTo() {
+        XCTAssertTrue(SongAudioListener.needsListening(identifiedDuration: 229, fileDuration: 289, nameConfirmed: true))
+    }
+
+    func testUnconfirmedNameStillGetsListenedTo() {
+        XCTAssertTrue(SongAudioListener.needsListening(identifiedDuration: 229, fileDuration: 229, nameConfirmed: false))
+        XCTAssertTrue(SongAudioListener.needsListening(identifiedDuration: nil, fileDuration: 229, nameConfirmed: true))
+    }
+
+    func testVoiceRecognitionDefaultsOn() {
+        UserDefaults.standard.removeObject(forKey: SongAudioListener.voiceRecognitionDefaultsKey)
+        XCTAssertTrue(SongAudioListener.isVoiceRecognitionEnabled)
+        UserDefaults.standard.set(false, forKey: SongAudioListener.voiceRecognitionDefaultsKey)
+        XCTAssertFalse(SongAudioListener.isVoiceRecognitionEnabled)
+        UserDefaults.standard.removeObject(forKey: SongAudioListener.voiceRecognitionDefaultsKey)
+    }
+
     // MARK: - "Is this really the song?" verdict
 
     func testHearingTheLyricsConfirmsTheSong() {

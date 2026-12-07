@@ -395,7 +395,8 @@ final class SyncedLyricsService {
         isEQPlaying: Bool,
         playbackRate: Float
     ) {
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+        guard SongAudioListener.isVoiceRecognitionEnabled,
+              SFSpeechRecognizer.authorizationStatus() == .authorized,
               !isAIRecognizing,
               currentLoadingKey == nil else {
             return

@@ -32,7 +32,11 @@ final class ImportKeepAlive {
         guard Self.isEnabled, player == nil else { return }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            // Mix with other apps (Spotify, YouTube…) so we never stop their audio. But if nothing else is
+            // playing and a MuseJRM song is loaded (paused), don't mix: a mixing app loses its lock-screen
+            // controls, and the user should still be able to tap Play on the lock screen.
+            let keepLockScreenControls = MediaManager.shared.currentItem != nil && !session.isOtherAudioPlaying
+            try session.setCategory(.playback, mode: .default, options: keepLockScreenControls ? [] : [.mixWithOthers])
             try session.setActive(true)
             let silent = try AVAudioPlayer(data: Self.silentWAV(seconds: 2))
             silent.numberOfLoops = -1

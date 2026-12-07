@@ -25,6 +25,14 @@ enum ListeningVerdict: Sendable, Equatable {
 ///      piece by piece, so a skit in the middle of a video doesn't throw off the rest of the song.
 /// Runs fully on the phone (no account, no key). Needs the Speech Recognition permission the app already asks for.
 enum SongAudioListener {
+    /// Settings → "Voice Recognition". Off = the app never listens to songs on its own (no listening
+    /// after a song is cached, no automatic lyric re-sync while playing).
+    static let voiceRecognitionDefaultsKey = "musicplayer.voiceRecognition.enabled"
+
+    static var isVoiceRecognitionEnabled: Bool {
+        (UserDefaults.standard.object(forKey: voiceRecognitionDefaultsKey) as? Bool) ?? true
+    }
+
     /// Seconds of audio per recognition request (Apple limits server requests to about a minute).
     private static let chunkSeconds: Double = 55
 
@@ -41,20 +49,46 @@ enum SongAudioListener {
               !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty else { return nil }
 
         let total = min(duration, maxSeconds)
+        var starts: [Double] = []
+        var s: Double = 0
+        while s < total, total - s >= 2 {
+            starts.append(s)
+            s += chunkSeconds
+        }
+        guard !starts.isEmpty else { return [] }
+
+        // Pipelined: while one chunk is being recognized, the next one is already being cut, so the
+        // recognizer never sits idle waiting for an export.
         var heard: [HeardWord] = []
-        var start: Double = 0
-        while start < total {
+        var nextExport: Task<URL?, Never>? = Task { await Self.exportAudioChunk(asset: asset, start: starts[0], length: min(Self.chunkSeconds, total - starts[0])) }
+        for (index, start) in starts.enumerated() {
             if Task.isCancelled { break }
-            let length = min(chunkSeconds, total - start)
-            if length < 2 { break }
-            if let chunkURL = await exportAudioChunk(asset: asset, start: start, length: length) {
+            let chunkURL = await nextExport?.value
+            if index + 1 < starts.count {
+                let nextStart = starts[index + 1]
+                nextExport = Task { await Self.exportAudioChunk(asset: asset, start: nextStart, length: min(Self.chunkSeconds, total - nextStart)) }
+            } else {
+                nextExport = nil
+            }
+            if let chunkURL {
                 let words = await recognize(url: chunkURL, recognizer: recognizer, offset: start)
                 heard.append(contentsOf: words)
                 try? FileManager.default.removeItem(at: chunkURL)
             }
-            start += chunkSeconds
+        }
+        if let leftover = await nextExport?.value {
+            try? FileManager.default.removeItem(at: leftover)
         }
         return heard
+    }
+
+    /// Whether listening can add anything for this file. When the song name was already confirmed by two
+    /// sources AND this file is the same length as the catalog recording (not a music video with an
+    /// intro or skit), the published lyrics timings already fit the file, so listening is skipped.
+    static func needsListening(identifiedDuration: Double?, fileDuration: Double?, nameConfirmed: Bool) -> Bool {
+        guard nameConfirmed, let identifiedDuration, let fileDuration,
+              identifiedDuration > 0, fileDuration > 0 else { return true }
+        return abs(identifiedDuration - fileDuration) > 3
     }
 
     private static func exportAudioChunk(asset: AVAsset, start: Double, length: Double) async -> URL? {

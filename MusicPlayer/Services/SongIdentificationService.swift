@@ -168,12 +168,27 @@ final class SongIdentificationService {
 
         // Listen to the whole song: confirm the name from the sung lyrics, and get word timings to
         // line the lyrics up with this exact file (music videos drift from album-timed lyrics).
-        await Self.ensureSpeechPermissionIfPossible()
-        lastStatus = "Listening to \"\(song?.title ?? request.hintTitle)\"..."
-        let listenStart = Date()
-        let heard = await SongAudioListener.listen(to: request.fileURL)
-        DebugLog.log(.listen, heard.map { "Heard \($0.count) words in \(Int(Date().timeIntervalSince(listenStart)))s for \"\(request.hintTitle)\" • sample: \($0.prefix(14).map(\.token).joined(separator: " "))" }
-            ?? "Listening skipped for \"\(request.hintTitle)\" (speech permission: \(SFSpeechRecognizer.authorizationStatus().rawValue))")
+        // Skipped entirely when Settings → Voice Recognition is off (checked right now, so turning it
+        // off mid-import takes effect from the next song).
+        var heard: [HeardWord]?
+        let worthListening = SongAudioListener.needsListening(
+            identifiedDuration: song?.durationSeconds,
+            fileDuration: request.durationSeconds,
+            nameConfirmed: song?.source.contains(" + ") == true // two sources agreed
+        )
+        if SongAudioListener.isVoiceRecognitionEnabled, !worthListening, let song {
+            DebugLog.log(.listen, "Skipped listening for \"\(song.title)\": name confirmed (\(song.source)) and file length matches the release, so lyrics already fit")
+        }
+        if SongAudioListener.isVoiceRecognitionEnabled, worthListening {
+            await Self.ensureSpeechPermissionIfPossible()
+            lastStatus = "Listening to \"\(song?.title ?? request.hintTitle)\"..."
+            let listenStart = Date()
+            heard = await SongAudioListener.listen(to: request.fileURL)
+            DebugLog.log(.listen, heard.map { "Heard \($0.count) words in \(Int(Date().timeIntervalSince(listenStart)))s for \"\(request.hintTitle)\" • sample: \($0.prefix(14).map(\.token).joined(separator: " "))" }
+                ?? "Listening skipped for \"\(request.hintTitle)\" (speech permission: \(SFSpeechRecognizer.authorizationStatus().rawValue))")
+        } else {
+            DebugLog.log(.listen, "Voice Recognition is off — not listening to \"\(request.hintTitle)\"")
+        }
         var lyricsToAlign: ResolvedTrackLyrics?
 
         if var candidate = song, let heard {

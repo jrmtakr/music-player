@@ -31,6 +31,7 @@ struct SettingsView: View {
     @State private var showMangaReaderSheet = false
     @State private var showWrappedSheet = false
     @State private var showClearedAlert = false
+    @AppStorage(SongAudioListener.voiceRecognitionDefaultsKey) private var voiceRecognitionEnabled = true
     @State private var iconErrorMessage: String?
 
     @State private var selectedBackgroundPhoto: PhotosPickerItem?
@@ -209,6 +210,18 @@ struct SettingsView: View {
                                     .foregroundStyle(.orange)
                             }
                         }
+                    }
+
+                    Toggle(isOn: $voiceRecognitionEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Voice Recognition")
+                            Text("Listens to each song after it's cached to confirm the name and line the lyrics up. Off = the app never listens on its own.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onChange(of: voiceRecognitionEnabled) { _, enabled in
+                        DebugLog.log(.listen, "Voice Recognition turned \(enabled ? "ON" : "OFF")")
                     }
 
                     Toggle(isOn: $settings.autoAISyncLyrics) {
